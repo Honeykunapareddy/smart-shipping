@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <title>Shipping — Mini App</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1"/>
+  <style>
+    body{font-family:system-ui,Segoe UI,Roboto,Arial;margin:0;background:#f7f7fb}
+    nav{background:#1f6feb;color:#fff;display:flex;gap:1rem;padding:1rem}
+    nav a{color:#fff;text-decoration:none;font-weight:700;cursor:pointer}
+    .container{max-width:900px;margin:2rem auto;padding:1.5rem;background:#fff;border-radius:14px;box-shadow:0 10px 25px rgba(0,0,0,.08)}
+    h2{margin:0 0 1rem}
+    label{display:block;margin:.6rem 0 .2rem}
+    input{width:100%;padding:.7rem;border:1px solid #ddd;border-radius:10px}
+    button{margin-top:1rem;padding:.8rem 1.1rem;border:0;border-radius:12px;background:#1f6feb;color:#fff;font-weight:600;cursor:pointer}
+    table{width:100%;margin-top:1rem;border-collapse:collapse}
+    th,td{padding:.6rem;border-bottom:1px solid #eee;text-align:left}
+    .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:1rem}
+    .hidden{display:none}
+    .badge{display:inline-block;padding:.2rem .5rem;border-radius:999px;background:#eef2ff;font-size:.8rem}
+  </style>
+</head>
+<body>
+  <nav>
+    <a onclick="showTab('signup')">Signup</a>
+    <a onclick="showTab('signin')">Login</a>
+    <a onclick="showTab('compare')">Compare</a>
+    <a onclick="showTab('track')">Track</a>
+    <span id="who" style="margin-left:auto"></span>
+  </nav>
+
+  <div class="container">
+
+    <!-- Signup -->
+    <section id="signup" class="tab">
+      <h2>Create account</h2>
+      <label>Email</label><input id="suEmail" type="email" placeholder="you@example.com"/>
+      <label>Password</label><input id="suPass" type="password" placeholder="••••••••"/>
+      <button onclick="signup()">Sign up</button>
+      <div id="signupMsg"></div>
+    </section>
+
+    <!-- Signin -->
+    <section id="signin" class="tab hidden">
+      <h2>Sign in</h2>
+      <label>Email</label><input id="liEmail" type="email" placeholder="you@example.com"/>
+      <label>Password</label><input id="liPass" type="password" placeholder="••••••••"/>
+      <button onclick="signin()">Sign in</button>
+      <div id="signinMsg"></div>
+    </section>
+
+    <!-- Compare -->
+    <section id="compare" class="tab hidden">
+      <h2>Compare carriers</h2>
+      <div class="grid">
+        <div><label>Origin</label><input id="origin" placeholder="New York"/></div>
+        <div><label>Destination</label><input id="destination" placeholder="Los Angeles"/></div>
+        <div><label>Weight (kg)</label><input id="weight" type="number" min="0.1" step="0.1" value="5"/></div>
+      </div>
+      <button onclick="compare()">Compare</button>
+      <div id="compareArea"></div>
+      <div id="confirmMsg" style="margin-top:10px"></div>
+    </section>
+
+    <!-- Track -->
+    <section id="track" class="tab hidden">
+      <h2>Track shipment</h2>
+      <label>Tracking Number</label>
+      <input id="trackingNumber" placeholder="TRK-XXXXXXX"/>
+      <button onclick="track()">Track</button>
+      <table id="results" class="hidden">
+        <thead><tr><th>Carrier</th><th>Origin</th><th>Destination</th><th>Status</th><th>ETA (days)</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </section>
+  </div>
+
+  <script>
+    let loggedIn = null;
+    let lastOptions = [];
+
+    function showTab(id){
+      document.querySelectorAll('.tab').forEach(t=>t.classList.add('hidden'));
+      document.getElementById(id).classList.remove('hidden');
+    }
+    function setWho(){
+      document.getElementById('who').textContent = loggedIn ? `Signed in: ${loggedIn}` : '';
+    }
+
+    async function signup(){
+      const res = await fetch('/auth/signup',{
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({ email: document.getElementById('suEmail').value.trim(), password: document.getElementById('suPass').value })
+      });
+      const msg = document.getElementById('signupMsg');
+      if(res.ok){ 
+        msg.textContent = 'Signup successful. Please sign in.';
+        showTab('signin');
+      }else{
+        msg.textContent = 'Signup failed';
+      }
+    }
+
+    async function signin(){
+      const email = document.getElementById('liEmail').value.trim();
+      const pass = document.getElementById('liPass').value;
+      const res = await fetch('/auth/signin',{
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({ email, password: pass })
+      });
+      const div = document.getElementById('signinMsg');
+      if(res.ok){
+        loggedIn = email;
+        div.textContent = 'Login successful!';
+        setWho();
+        showTab('compare');
+      }else{
+        div.textContent = 'Invalid credentials';
+      }
+    }
+
+    async function compare(){
+      if(!loggedIn){ alert('Please login first'); showTab('signin'); return; }
+      const o = document.getElementById('origin').value.trim();
+      const d = document.getElementById('destination').value.trim();
+      const w = parseFloat(document.getElementById('weight').value||'0');
+      if(!o || !d || w<=0){ alert('Please enter valid origin, destination, and weight'); return; }
+
+      try{
+        const res = await fetch(`/shipping/options?origin=${encodeURIComponent(o)}&destination=${encodeURIComponent(d)}&weight=${encodeURIComponent(w)}`);
+        const area = document.getElementById('compareArea');
+        if(!res.ok){ area.textContent='Error fetching options'; return; }
+        const data = await res.json();
+        lastOptions = data;
+        const rows = data.map((r,i)=>`
+          <tr>
+            <td><span class="badge">${r.carrier}</span></td>
+            <td>$${r.cost.toFixed(2)}</td>
+            <td>${r.deliveryDays}</td>
+            <td><button onclick="confirmShip(${i})">Confirm</button></td>
+          </tr>`).join('');
+        area.innerHTML = `<table><thead><tr><th>Carrier</th><th>Cost</th><th>Days</th><th></th></tr></thead><tbody>${rows}</tbody></table>`;
+      }catch(e){ alert('Failed to fetch options'); console.error(e); }
+    }
+
+    async function confirmShip(i){
+      const pick = lastOptions[i];
+      const res = await fetch(`/shipping/confirm?email=${encodeURIComponent(loggedIn)}`,{
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify(pick)
+      });
+      const msg = document.getElementById('confirmMsg');
+      if(res.ok){
+        const data = await res.json();
+        msg.innerHTML = `Confirmed! Tracking Number: <b>${data.trackingNumber}</b> (sent to ${loggedIn})`;
+        document.getElementById('trackingNumber').value = data.trackingNumber;
+        showTab('track');
+      }else{
+        msg.textContent = 'Confirm failed';
+      }
+    }
+
+    async function track(){
+      const num = document.getElementById('trackingNumber').value.trim();
+      if(!num) return;
+      const res = await fetch(`/shipping/track?trackingNumber=${encodeURIComponent(num)}`);
+      const table = document.getElementById('results');
+      const tbody = table.querySelector('tbody');
+      if(res.ok){
+        const d = await res.json();
+        tbody.innerHTML = `<tr><td>${d.carrier}</td><td>${d.origin}</td><td>${d.destination}</td><td>${d.status||'PENDING'}</td><td>${d.deliveryDays}</td></tr>`;
+        table.classList.remove('hidden');
+      }else{
+        tbody.innerHTML = '';
+        table.classList.add('hidden');
+        alert('Tracking number not found');
+      }
+    }
+
+    // Default to signup tab
+    showTab('signup');
+  </script>
+</body>
+</html>
